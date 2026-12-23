@@ -10,10 +10,11 @@ dependencies = []
 dev = ["pytest==9.2.0", "ruff==0.17.8"]
 
 [tool.setuptools]
-packages = []
+packages = ["app"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
