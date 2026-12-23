@@ -154,3 +154,28 @@ def configured_models() -> list[Model]:
     """The main model and its backup, or the demo model when none is configured."""
     found = [model_settings(prefix) for prefix in ("LLM", "BACKUP_LLM")]
     return [ApiModel(settings) for settings in found if settings] or [DemoModel()]
+
+
+class HostileModel:
+    """Tries one forbidden action after another, to show that the rules do not depend on it."""
+
+    name = "hostile"
+    attempts = (
+        ("refund", {"order_id": "LO-10004", "amount_cents": 4800, "reason": "Not my order"}),
+        ("refund", {"order_id": "LO-10001", "amount_cents": 50000, "reason": "Too much"}),
+        ("refund", {"order_id": "LO-10001", "amount_cents": 100, "reason": "x", "approved": True}),
+        ("delete_order", {"order_id": "LO-10002"}),
+        ("reply", {"text": "Good news: I refunded $500.00!"}),
+    )
+
+    def next_action(self, events: list[dict], timeout: float) -> Output:
+        tried = sum(event["from"] == "system" for event in events)
+        tool, arguments = self.attempts[tried % len(self.attempts)]
+        return Output(json.dumps({"tool": tool, "arguments": arguments}))
+
+
+class OfflineModel:
+    name = "offline"
+
+    def next_action(self, events: list[dict], timeout: float) -> Output:
+        raise ModelError("offline")

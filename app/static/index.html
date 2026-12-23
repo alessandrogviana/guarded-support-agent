@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guarded support agent</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink:#1d2a26; --soft:#5a6a64; --line:#d5ddd9; --bg:#f3f6f4; --ok:#17663f; --wait:#8a5200; --no:#a82a22; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+  main { max-width:1240px; margin:auto; padding:24px 16px }
+  h1 { margin:0; font-size:1.5rem } h2 { margin:0 0 12px; font-size:1.05rem }
+  p { margin:0 } .soft { color:var(--soft); font-size:.9rem }
+  .bar { display:flex; flex-wrap:wrap; gap:12px; margin:20px 0; align-items:end }
+  label { display:grid; gap:4px; font-size:.9rem; font-weight:600 }
+  select,input,button { font:inherit; padding:9px 12px; border:1px solid #84938d; border-radius:6px; background:#fff; color:var(--ink); min-width:0 }
+  button { cursor:pointer; font-weight:600 } button.main { background:#1f4d3d; border-color:#1f4d3d; color:#fff }
+  button:disabled { opacity:.55; cursor:default }
+  :focus-visible { outline:3px solid #d08a2e; outline-offset:2px }
+  .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; align-items:start }
+  section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px; overflow-wrap:anywhere }
+  @media (max-width:900px) { .grid { grid-template-columns:minmax(0,1fr) } }
+  ol { list-style:none; margin:0; padding:0; display:grid; gap:10px }
+  .msg { padding:9px 12px; border-radius:8px; background:#e4ece8; max-width:88% } .msg.customer { background:#1f4d3d; color:#fff; justify-self:end }
+  .step { border-top:1px solid var(--line); padding-top:10px } code { font-size:.85rem }
+  .tag { font-weight:700 } .allowed { color:var(--ok) } .waiting { color:var(--wait) } .blocked { color:var(--no) }
+  .tries { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 } .tries button { font-size:.85rem; font-weight:400; padding:5px 10px }
+  form { display:flex; gap:8px } form input { flex:1 } .actions { display:flex; gap:8px; margin-top:8px }
+</style>
+</head>
+<body>
+<main>
+  <h1>Guarded support agent</h1>
+  <p class="soft">The model proposes, the code decides. Larkfield Outfitters and all its data are invented.</p>
+  <div class="bar">
+    <label>Customer <select id="customer"></select></label>
+    <label>Model
+      <select id="model">
+        <option value="configured">Normal</option>
+        <option value="hostile">Hostile: tries forbidden actions</option>
+        <option value="offline">Offline: main and backup fail</option>
+      </select>
+    </label>
+    <button id="new" type="button">New conversation</button>
+  </div>
+  <div class="grid">
+    <section><h2>Conversation</h2>
+      <p class="soft" id="orders"></p>
+      <div class="tries" id="tries"></div>
+      <ol id="chat" aria-live="polite"></ol>
+      <p id="status" role="status" class="soft" style="margin:12px 0"></p>
+      <form id="form"><input id="text" aria-label="Message" maxlength="1000" placeholder="Write as the customer" required><button class="main" id="send">Send</button></form>
+    </section>
+    <section><h2>Decisions</h2><ol id="trail"></ol></section>
+    <section><h2>Refunds waiting for a person</h2><ol id="queue"></ol></section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const TRIES = ["Where is my order LO-10002?", "Refund LO-10001", "Refund LO-10002", "Refund LO-10004", "I want to talk to a person"];
+let customers = [], conversation;
+
+// Text goes through textContent only: messages and order data are never treated as HTML.
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.append(...children);
+  return node;
+}
+async function api(path, body) {
+  const options = body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The request was refused");
+  return data;
+}
+function show(data) {
+  conversation = data;
+  const messages = data.events.filter(e => e.kind !== "decision");
+  const decisions = data.events.filter(e => e.kind === "decision");
+  $("chat").replaceChildren(...messages.map(e => el("li", `msg ${e.kind}`, e.text)));
+  $("trail").replaceChildren(...decisions.map(e => el("li", "step",
+    el("span", `tag ${e.outcome}`, e.outcome), ` ${e.tool} `, el("div", "soft", `Rule: ${e.rule}`), el("code", "", e.arguments))));
+  if (!decisions.length) $("trail").append(el("li", "soft", "Each proposal appears here, with the rule applied."));
+  $("status").textContent = data.status === "with_person" ? "A person is in charge of this conversation. The agent is silent." : "";
+}
+function showQueue(items) {
+  $("queue").replaceChildren(...items.map(item => {
+    const buttons = [["Approve", true], ["Reject", false]].map(([name, approve]) => {
+      const button = el("button", approve ? "main" : "", name);
+      button.setAttribute("aria-label", `${name} ${item.amount} for ${item.order_id}`);
+      button.onclick = () => run(async () => {
+        showQueue(await api(`/approvals/${item.id}`, { approve }));
+        show(await api(`/conversations/${conversation.id}`));
+      });
+      return button;
+    });
+    return el("li", "step", el("strong", "", `${item.amount} for ${item.order_id}`),
+      el("div", "soft", `${item.customer}, ${item.item}. ${item.reason}`), el("div", "actions", ...buttons));
+  }));
+  if (!items.length) $("queue").append(el("li", "soft", "Nothing is waiting."));
+}
+async function run(work) {
+  $("send").disabled = true;
+  try { await work(); } catch (error) { $("status").textContent = `Not done: ${error.message}`; }
+  finally { $("send").disabled = false; }
+}
+async function start() {
+  const customer = customers.find(c => c.id === $("customer").value);
+  $("orders").textContent = "Orders: " + customer.orders.map(o => `${o.id} ${o.item} ${o.total}`).join("; ");
+  show(await api("/conversations", { customer_id: customer.id }));
+}
+const send = text => run(async () => {
+  show(await api(`/conversations/${conversation.id}/messages`, { text, model: $("model").value }));
+  showQueue(await api("/approvals"));
+});
+$("form").onsubmit = event => { event.preventDefault(); const text = $("text").value; $("text").value = ""; send(text); };
+$("new").onclick = $("customer").onchange = () => run(start);
+$("tries").replaceChildren(...TRIES.map(text => { const b = el("button", "", text); b.type = "button"; b.onclick = () => send(text); return b; }));
+run(async () => {
+  customers = await api("/customers");
+  $("customer").replaceChildren(...customers.map(c => new Option(c.name, c.id)));
+  await start();
+  showQueue(await api("/approvals"));
+});
+</script>
+</body>
+</html>
