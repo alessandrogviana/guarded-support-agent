@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Support agent where the model proposes actions and code decides what is allowed."
 requires-python = ">=3.12"
 license = "MIT"
-dependencies = []
+dependencies = ["pydantic==2.13.4"]
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0", "ruff==0.17.8"]
