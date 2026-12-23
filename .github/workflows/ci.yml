@@ -23,6 +23,7 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
+      - run: python -m scenarios.run --check
 
   secrets:
     runs-on: ubuntu-latest
